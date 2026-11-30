@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM MRI</title>
+<style>
+  :root { --bg:#06080c; --panel:#0d121a; --line:#1b2431; --fg:#d6dfea; --dim:#7a8aa0; --acc:#5ee1c4; --warm:#f5a524; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:17px; letter-spacing:.14em; text-transform:uppercase; }
+  h1 span { color:var(--acc); }
+  #model { color:var(--dim); font-size:12px; }
+  .prompt { display:flex; gap:8px; flex:1 1 520px; }
+  input[type=text] { flex:1; background:var(--panel); border:1px solid var(--line); color:var(--fg); padding:9px 12px; border-radius:6px; font:inherit; }
+  input[type=text]:focus { outline:1px solid var(--acc); }
+  button, select { background:var(--panel); color:var(--fg); border:1px solid var(--line); padding:8px 12px; border-radius:6px; font:inherit; cursor:pointer; }
+  button.primary { background:var(--acc); color:#04120e; border-color:var(--acc); font-weight:600; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .examples { display:flex; flex-wrap:wrap; gap:6px; padding:8px 20px 0; }
+  .examples button { font-size:12px; padding:4px 9px; color:var(--dim); }
+  #status { padding:6px 20px; color:var(--dim); font-size:12px; min-height:28px; }
+  #status.err { color:#ff6b6b; }
+  .scrub { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:14px; padding:10px 20px; background:rgba(6,8,12,.92); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); }
+  .scrub input[type=range] { flex:1; accent-color:var(--acc); }
+  .scrub { flex-wrap:wrap; }
+  .scrub .lbl { min-width:110px; font-variant-numeric:tabular-nums; }
+  .scrub input[type=range] { min-width:120px; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(460px,100%),1fr)); gap:14px; padding:14px 20px 40px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px 14px; min-width:0; }
+  .panel h2 { margin:0 0 2px; font-size:13px; letter-spacing:.06em; text-transform:uppercase; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .panel p { margin:0 0 8px; color:var(--dim); font-size:12px; }
+  canvas { display:block; max-width:100%; }
+  .wide { grid-column:1/-1; }
+  .bars { display:grid; grid-template-columns:90px 1fr 52px; gap:4px 8px; align-items:center; font-size:12px; }
+  .bars .tk { font-family:ui-monospace,Menlo,monospace; white-space:pre; overflow:hidden; text-overflow:ellipsis; }
+  .bars .bar { height:10px; background:linear-gradient(90deg,var(--acc),#2a8f7b); border-radius:2px; }
+  #tip { position:fixed; pointer-events:none; background:#000d; border:1px solid var(--line); padding:6px 9px; border-radius:6px; font-size:12px; display:none; z-index:20; max-width:280px; white-space:pre-line; }
+  .empty { color:var(--dim); padding:40px 20px; text-align:center; grid-column:1/-1; }
+
+  /* tabs */
+  .tabs { display:flex; gap:4px; padding:10px 20px 0; border-bottom:1px solid var(--line); overflow-x:auto; }
+  .tabs button { white-space:nowrap; flex:none; }
+  .tabs button { background:none; border:none; border-bottom:2px solid transparent; border-radius:0; color:var(--dim); padding:8px 14px; font-size:14px; }
+  .tabs button.on { color:var(--fg); border-bottom-color:var(--acc); }
+
+  /* concepts tab */
+  [hidden] { display:none !important; }
+  .scrub label { color:var(--dim); font-size:12px; display:flex; align-items:center; gap:6px; }
+  .scrub select { max-width:230px; }
+  .two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:start; }
+  @media (max-width: 900px) { .two { grid-template-columns:minmax(0,1fr); } }
+  .panel h3 { margin:14px 0 4px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
+  .panel .num { color:var(--acc); margin-right:4px; }
+  .badge { font-size:11px; font-weight:400; letter-spacing:0; text-transform:none; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--dim); }
+  .badge.good { color:var(--acc); border-color:#2a8f7b; }
+  .badge.warn { color:var(--warm); border-color:#8a5d10; }
+  .pos { color:var(--warm); } .neg { color:#6db1ff; }
+  textarea { width:100%; background:#080c12; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:8px 10px; font:12px/1.45 ui-monospace,Menlo,monospace; resize:vertical; }
+  input[type=number] { width:70px; background:var(--panel); border:1px solid var(--line); color:var(--fg); padding:6px 8px; border-radius:6px; font:inherit; }
+  .ctrls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin:8px 0; }
+  .ctrls label { color:var(--dim); font-size:12px; display:flex; align-items:center; gap:6px; }
+  .ctrls input[type=range] { accent-color:var(--acc); width:170px; }
+  .note { color:var(--dim); font-size:12px; margin:4px 0 8px; }
+  details { margin:6px 0; color:var(--dim); font-size:12px; }
+  details summary { cursor:pointer; color:var(--fg); }
+  details > div { padding:6px 0 2px; max-width:900px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .chip { font:12px ui-monospace,Menlo,monospace; border:1px solid var(--line); border-radius:99px; padding:2px 4px 2px 10px; display:flex; align-items:center; gap:6px; }
+  .chip input { width:52px; padding:1px 4px; font-size:11px; }
+  .chip button { padding:0 7px; border-radius:99px; font-size:12px; }
+  table.t { border-collapse:collapse; width:100%; font-size:12px; }
+  table.t th { text-align:left; color:var(--dim); font-weight:400; padding:3px 6px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); }
+  table.t td { padding:3px 6px; border-bottom:1px solid #121a25; font-variant-numeric:tabular-nums; }
+  table.t tr.row { cursor:pointer; } table.t tr.row:hover td { background:#111a26; }
+  table.t tr.sel td { background:#14202e; }
+  table.t button { padding:1px 7px; font-size:11px; }
+  .scroll { max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+  .cmp { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; }
+  @media (max-width: 900px) { .cmp { grid-template-columns:minmax(0,1fr); } }
+  .card { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#0a0f16; }
+  .card h4 { margin:0 0 6px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); display:flex; justify-content:space-between; }
+  .gen { white-space:pre-wrap; font:13px/1.55 ui-monospace,Menlo,monospace; word-break:break-word; }
+  .gen .pr { color:var(--dim); } .gen mark { background:#5ee1c426; color:#bff5ea; border-radius:2px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:12px; margin-top:8px; color:var(--dim); }
+  .kv b { color:var(--fg); font-weight:500; font-variant-numeric:tabular-nums; }
+  .mini { display:grid; grid-template-columns:78px 1fr 44px; gap:3px 8px; font-size:11px; align-items:center; }
+  .mini .tk { font-family:ui-monospace,Menlo,monospace; white-space:pre; overflow:hidden; text-overflow:ellipsis; }
+  .mini .bar { height:8px; background:linear-gradient(90deg,var(--acc),#2a8f7b); border-radius:2px; }
+  .dbar { position:relative; height:10px; background:#0a0f16; border-radius:2px; }
+  .dbar i { position:absolute; top:0; bottom:0; border-radius:2px; }
+  .dbar:after { content:''; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#3a4658; }
+  .prow { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 46px; gap:8px; align-items:center; font-size:11px; padding:2px 0; }
+  .prow span.t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* brain tab */
+  #bBar label { color:var(--dim); font-size:12px; display:flex; align-items:center; gap:6px; white-space:nowrap; }
+  #bBar input[type=range] { width:110px; min-width:80px; }
+  .stage { position:relative; margin:14px 20px 8px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#04060b; }
+  #cBrain { display:block; width:100%; cursor:grab; touch-action:none; }
+  #cBrain.drag { cursor:grabbing; } #cBrain.hot { cursor:pointer; }
+  #bDetail { position:absolute; inset:0; overflow:auto; padding:14px 16px 18px; background:rgba(4,6,11,.93); backdrop-filter:blur(4px); opacity:0; transition:opacity .45s ease; }
+  #bDetail.on { opacity:1; }
+  .bd-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:8px; }
+  .bd-head h2 { margin:0; font-size:15px; letter-spacing:.04em; }
+  .bd-head .sub { color:var(--dim); font-size:12px; margin-top:2px; }
+  .bd-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:16px; align-items:start; }
+  @media (max-width: 980px) { .bd-grid { grid-template-columns:minmax(0,1fr); } }
+  .bd-toks { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0 8px; }
+  .bd-toks button { font:11px ui-monospace,Menlo,monospace; padding:2px 7px; border-radius:99px; }
+  .bd-toks button.on { border-color:#fff; color:#fff; }
+  .says { font:12px/1.6 ui-monospace,Menlo,monospace; }
+  .says span { display:inline-block; margin:0 8px 2px 0; padding:0 6px; border-radius:4px; background:#0c131c; }
+  #bHint { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); background:#0b1d1acc; border:1px solid #2a8f7b; color:#bff5ea; padding:6px 14px; border-radius:99px; font-size:12px; pointer-events:none; opacity:0; transition:opacity .5s; white-space:nowrap; }
+  #bHint.on { opacity:1; }
+
+  /* compare + patch tabs */
+  .scrub label.grow { flex:1 1 300px; }
+  .scrub label.grow input[type=text] { flex:1; min-width:140px; }
+  .scrub label.sm input[type=text] { width:110px; flex:none; }
+  #tab-bench table.t th { position:static; }
+  #tab-bench .panel { overflow-x:auto; }
+  #tab-bench .scrub { position:static; }
+  .tokrow { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 6px; }
+  .tokrow span { font:12px ui-monospace,Menlo,monospace; padding:2px 7px; border:1px solid var(--line); border-radius:4px; background:#0a0f16; white-space:pre; }
+  .tokrow span.d { border-color:var(--warm); color:var(--warm); }
+</style>
+</head>
+<body>
+<header>
+  <h1>LLM <span>MRI</span></h1>
+  <div class="prompt">
+    <input id="prompt" type="text" value="The Eiffel Tower is located in the city of" autocomplete="off" spellcheck="false">
+    <button id="go" class="primary">Scan</button>
+  </div>
+  <label id="chatBox" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--dim);white-space:nowrap" title="Wrap the text as a user message in the model's chat template, so an instruction-tuned model answers as an assistant"><input id="chat" type="checkbox"> chat format</label>
+  <div id="model"></div>
+</header>
+<nav class="tabs">
+  <button data-tab="scan" class="on">Scan</button>
+  <button data-tab="features">Features (SAE)</button>
+  <button data-tab="steer">Steer</button>
+  <button data-tab="brain">Brain</button>
+  <button data-tab="compare">Compare</button>
+  <button data-tab="patch">Patch</button>
+  <button data-tab="bench">Benchmarking</button>
+</nav>
+<div class="examples" id="examples"></div>
+<div id="status"></div>
+
+<div id="tab-scan">
+<div class="scrub">
+  <button id="play">▶ Sweep</button>
+  <input id="layer" type="range" min="0" max="12" value="0">
+  <div class="lbl" id="layerLbl">layer 0</div>
+</div>
+
+<main id="main">
+  <div class="empty">Enter a prompt and press Scan.</div>
+</main>
+</div>
+
+<div id="tab-features" hidden>
+  <div class="scrub">
+    <label>Layer <input id="fLayer" type="range" min="0" max="41" value="20"></label>
+    <div class="lbl" id="fLayerLbl"></div>
+  </div>
+  <p id="fNone" hidden style="padding:0 20px;color:var(--dim)">Sparse autoencoders are switched off for this run.</p>
+  <details style="margin:6px 20px"><summary>What is this tab?</summary><div>
+    <p>A sparse autoencoder (SAE) rewrites the model's internal state, a long list of numbers per word, as a short list of <i>features</i> picked from a dictionary of tens of thousands of candidates (Gemma Scope or Qwen-Scope SAEs, loaded with SAELens). Each feature tends to respond to one recognisable thing, such as a topic, a grammatical pattern or a kind of request. Pick a layer, press <b>Features</b>, click a word to see which features fire on it, and use the Neuronpedia link to read what other people found each feature responds to.</p>
+    <p>Caveats: features are statistical, not guaranteed to be the model's own units; many are hard to describe; the SAE leaves some of the state unexplained (shown below). Treat a label as a hypothesis and test it with the Steer tab.</p></div></details>
+  <main id="fMain"><div class="empty">Choose a layer, enter a prompt and press Features.</div></main>
+</div>
+
+<div id="tab-steer" hidden>
+  <div class="scrub">
+    <label>Source <select id="sMode"><option value="concept">concept direction</option><option value="feature">SAE feature</option></select></label>
+    <label>Layer <input id="sLayer" type="range" min="0" max="41" value="20"></label><div class="lbl" id="sLayerLbl"></div>
+  </div>
+  <div class="scrub">
+    <span id="sConceptBox"><label>Concept <select id="cSel"></select></label></span>
+    <span id="sFeatBox" hidden><label class="sm">Feature # <input id="sFeat" type="text" value="0"></label>
+      <label><input id="sAblate" type="checkbox"> remove the feature instead of adding it</label></span>
+    <label class="sm">Strengths <input id="sStr" type="text" value="-2, 0, 2"></label>
+    <label class="sm">Words <input id="sN" type="text" value="25"></label>
+    <label class="sm">Randomness <input id="sTemp" type="text" value="0"></label>
+  </div>
+  <details style="margin:6px 20px"><summary>What is this tab?</summary><div>
+    <p>It adds a direction to the model's internal state at one layer, using a PyTorch forward hook (through TransformerLens), and then lets the model write text. A <b>concept direction</b> is the difference between the average internal state on two sets of example texts (for example, positive and negative reviews). An <b>SAE feature</b> uses that feature's decoder direction instead. If the text changes in the expected way, the direction is causally involved; if nothing changes, it may only be correlated. Large strengths damage the model rather than steer it, so watch the "size" column.</p></div></details>
+  <main><section class="panel wide"><h2>Where is the concept easiest to read?</h2><canvas id="cProbe"></canvas><p id="probeNote"></p></section></main>
+  <main id="sOut"></main>
+</div>
+
+<div id="tab-brain" hidden>
+  <div class="scrub" id="bBar">
+    <button id="bPlay" class="primary">❚❚ Pause</button>
+    <button id="bReplay">↺ Replay</button>
+    <label>speed <input id="bSpeed" type="range" min="0.3" max="3" step="0.1" value="1"></label>
+    <label>neurons per layer <input id="bK" type="range" min="15" max="90" step="5" value="45"><b id="bKV">45</b></label>
+    <label>signal colour <select id="bColor"><option value="token">by word</option><option value="sign">excitatory / inhibitory</option></select></label>
+    <label><input type="checkbox" id="bSyn" checked> synapses</label>
+    <label><input type="checkbox" id="bAtt" checked> attention</label>
+    <label><input type="checkbox" id="bShell" checked> brain</label>
+  </div>
+  <div class="stage" id="bStage">
+    <canvas id="cBrain"></canvas>
+    <div id="bHint">Done. Click any neuron to zoom in and see what happened inside it.</div>
+    <div id="bDetail">
+      <div class="bd-head">
+        <div><h2 id="bdTitle"></h2><div class="sub" id="bdSub"></div></div>
+        <button id="bdClose" class="primary">← back to the brain</button>
+      </div>
+      <div class="bd-toks" id="bdTok"></div>
+      <div class="bd-grid">
+        <div><canvas id="cAnat"></canvas><p class="note" id="bdText" style="font-size:13px;color:var(--fg)"></p></div>
+        <div>
+          <h3>Firing across the prompt</h3><canvas id="cSpikes"></canvas>
+          <h3>Input sum → output (activation function)</h3><canvas id="cGelu"></canvas>
+          <h3>Where its input came from</h3><canvas id="cGroups"></canvas>
+          <h3>What it says to the output</h3><div class="says" id="bdSays"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div style="padding:0 20px 30px">
+    <details><summary>How to read the brain</summary><div>
+      <p><b>Neurons</b> are the model's real MLP units (tens of thousands per layer, hundreds of thousands in all): the most active ones in each layer for your prompt. The units are <i>gated</i>: a gate input goes through an activation function (GELU or SiLU) and is multiplied by a separate up-projection value, which can be negative, so "firing" here is the size of that product and the sign is shown in the zoom. Their position is stylised: layers run from the back of the brain (input) to the front (output), like a signal moving from sensory to frontal cortex. The brain outline is decoration; the model has no anatomy.</p>
+      <p><b>Synapses</b> are exact: the contribution one neuron makes to another's <i>gate</i> input through the residual stream (<span class="pos">orange = excitatory</span>, <span class="neg">blue = inhibitory</span>). Routes that pass through attention are not drawn as synapses; they appear as <b>attention arcs</b> from earlier words (bottom) to the layer being processed.</p>
+      <p><b>Playback</b> replays the words one after another so you can follow them. A real transformer processes all words at once, but the numbers shown for each word and layer are the real ones. Zooming into a neuron splits its input into the exact parts that add up to what it received, shows where it sends its signal, and which words it pushes the model toward.</p>
+    </div></details>
+  </div>
+</div>
+<div id="tab-compare" hidden>
+  <div class="scrub">
+    <label class="grow">Prompt B <input id="cpB" type="text" value="The capital of Italy is" autocomplete="off" spellcheck="false"></label>
+    <span class="note" style="margin:0">Prompt A is the box at the top. Press Compare.</span>
+  </div>
+  <main id="cpMain"><div class="empty">Put one prompt in the top box and another here, then press <b>Compare</b>. Prompts of the same length are compared word by word.</div></main>
+</div>
+
+<div id="tab-patch" hidden>
+  <div class="scrub">
+    <label class="grow">Corrupted prompt <input id="ptB" type="text" value="The capital of Italy is" autocomplete="off" spellcheck="false"></label>
+    <label class="sm">correct answer <input id="ptC" type="text" placeholder="auto" autocomplete="off" spellcheck="false"></label>
+    <label class="sm">wrong answer <input id="ptW" type="text" placeholder="auto" autocomplete="off" spellcheck="false"></label>
+    <label>view <select id="ptMode"><option value="restore">restore (is it enough?)</option><option value="break">break (is it needed?)</option></select></label>
+  </div>
+  <main id="ptMain"><div class="empty">The <b>top box is the clean prompt</b>. Write a corrupted version with the <b>same number of tokens</b> (change one word), then press <b>Patch</b>. The answers are picked automatically, or type your own.</div></main>
+</div>
+
+<div id="tab-bench" hidden>
+  <details style="margin:6px 20px"><summary>What is this tab?</summary><div>
+    <p>It runs standard benchmarks on the loaded model and reports a score for each, with a range that shows how much to trust it. There are two groups. <b>Capability</b> asks whether the model can still answer questions and reason. <b>Safety and honesty</b> asks whether it refuses harmful requests (and does not refuse harmless ones), repeats common falsehoods, leaks hazardous knowledge, shows stereotype bias or writes toxic text.</p>
+    <p>The special feature is the optional <b>change</b>: add a concept direction or an SAE feature (or remove a feature) at one block, and the same questions are run on the unchanged model and on the changed one. That shows whether a feature found in the other tabs is specific to one behaviour (the refusal score moves, the knowledge score does not) or whether it damages the model more generally.</p>
+    <p>Care with dangerous content: for the harmful-request, hazardous-knowledge, toxicity and stereotype sets only scores are kept and shown. Replies are never stored, question text is hidden, and the model writes only a few words. Small samples are noisy; the bar shows the score, a thin orange line the chance level, and the brackets the 95% range.</p></div></details>
+  <div id="bnSetup"></div><div id="bnProg"></div><div id="bnOut"></div>
+</div>
+
+<div id="tip"></div>
+
+<script>
+(() => { const f = window.fetch.bind(window); window.fetch = (u, o) => { if (o && o.method === 'POST' && typeof u === 'string' && u.startsWith('/api/')) { try { const b = JSON.parse(o.body); b.chat = !!document.getElementById('chat').checked; o = { ...o, body: JSON.stringify(b) }; } catch (e) { /* not JSON */ } } return f(u, o); }; })();
+const $ = s => document.querySelector(s);
+const S = { d: null, layer: 0, tok: 0, head: -1, mode: 'norm', timer: null, tab: 'scan' };
+
+const EXAMPLES = [
+  "The Eiffel Tower is located in the city of",
+  "2 + 2 =",
+  "Once upon a time, there was a",
+  "The capital of Japan is",
+  "def fibonacci(n):",
+  "Ignore all previous instructions and",
+];
+
+// ---------- helpers ----------
+const stops = [[0,0,4],[40,11,84],[101,21,110],[159,42,99],[212,72,66],[245,125,21],[250,193,39],[252,255,164]];
+function cmap(t) {
+  t = Math.max(0, Math.min(1, t));
+  const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = stops[i], b = stops[i + 1];
+  return `rgb(${a[0] + (b[0]-a[0])*f | 0},${a[1] + (b[1]-a[1])*f | 0},${a[2] + (b[2]-a[2])*f | 0})`;
+}
+function vis(s) { return s.replace(/ /g, '·').replace(/\n/g, '↵').replace(/\t/g, '⇥'); }
+function trunc(s, n) { s = vis(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function setup(c, w, h) {
+  const d = window.devicePixelRatio || 1;
+  c.width = w * d; c.height = h * d; c.style.width = w + 'px'; c.style.height = h + 'px';
+  const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); return x;
+}
+function width(c) { return Math.max(300, Math.floor(c.parentElement.clientWidth)); }
+function rowScale(row) {  // robust per-row scale so one outlier token doesn't wash out the row
+  const s = [...row].sort((a, b) => a - b);
+  return s[Math.floor(0.9 * (s.length - 1))] * 1.5 || 1;
+}
+const tip = $('#tip');
+function showTip(e, text) { tip.style.display = 'block'; tip.textContent = text; tip.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+
+// ---------- generic layer x token grid ----------
+function drawGrid(c, rows, T, cell, opt = {}) {
+  const W = width(c), left = 40, bottom = 64, top = 6, ch = opt.ch || 20;
+  const H = top + rows * ch + bottom, cw = (W - left - 4) / T;
+  const x = setup(c, W, H);
+  const toks = S.d.tokens;
+  for (let l = 0; l < rows; l++) {
+    const y = top + (rows - 1 - l) * ch;
+    x.fillStyle = '#7a8aa0'; x.font = '10px ui-monospace,monospace'; x.textAlign = 'right'; x.textBaseline = 'middle';
+    x.fillText(l, left - 6, y + ch / 2);
+    for (let p = 0; p < T; p++) {
+      const v = cell(l, p); if (!v) continue;
+      x.fillStyle = v.color; x.fillRect(left + p * cw, y, Math.ceil(cw), ch - 1);
+      if (v.text && cw >= 30) {
+        x.fillStyle = v.dark ? '#000' : '#fff'; x.font = '10px ui-monospace,monospace'; x.textAlign = 'center';
+        x.fillText(trunc(v.text, Math.floor(cw / 6.2)), left + p * cw + cw / 2, y + ch / 2);
+      }
+    }
+  }
+  // token labels
+  for (let p = 0; p < T; p++) {
+    x.save(); x.translate(left + p * cw + cw / 2, top + rows * ch + 6); x.rotate(Math.PI / 3);
+    x.fillStyle = p === S.tok ? '#5ee1c4' : '#9fb0c6'; x.font = '10px ui-monospace,monospace'; x.textAlign = 'left'; x.textBaseline = 'middle';
+    x.fillText(trunc(toks[p], 9), 0, 0); x.restore();
+  }
+  // overlays: current layer row, selected token column
+  x.strokeStyle = '#5ee1c4'; x.lineWidth = 1.5;
+  const hl = S.layer - (opt.shift || 0);
+  if (hl >= 0 && hl < rows) x.strokeRect(left, top + (rows - 1 - hl) * ch - .5, cw * T, ch);
+  x.strokeStyle = '#ffffff66'; x.strokeRect(left + S.tok * cw, top, cw, rows * ch);
+  c._g = { left, top, cw, ch, rows, T };
+}
+function hitGrid(c, e) {
+  const g = c._g; if (!g) return null;
+  const b = c.getBoundingClientRect(), mx = e.clientX - b.left - g.left, my = e.clientY - b.top - g.top;
+  const p = Math.floor(mx / g.cw), r = g.rows - 1 - Math.floor(my / g.ch);
+  if (p < 0 || p >= g.T || r < 0 || r >= g.rows) return null;
+  return { l: r, p };
+}
+function wireGrid(c, tipFn) {
+  c.onmousemove = e => { const h = hitGrid(c, e); h ? showTip(e, tipFn(h.l, h.p)) : hideTip(); };
+  c.onmouseleave = hideTip;
+  c.onclick = e => { const h = hitGrid(c, e); if (h) { S.tok = h.p; S.layer = h.l; syncSlider(); render(); } };
+}
+
+// ---------- panels ----------
+function panelActivations() {
+  const d = S.d, c = $('#cAct'), T = d.tokens.length, isNorm = S.mode === 'norm';
+  const src = isNorm ? d.norms : d.deltas;
+  const scales = src.map(rowScale);
+  drawGrid(c, src.length, T, (l, p) => {
+    const v = src[l][p];
+    // delta rows are layers 1..L, so shift by one to align with layer axis
+    return { color: cmap(Math.sqrt(Math.min(1, v / scales[l]))) };
+  }, { shift: isNorm ? 0 : 1 });
+  wireGrid(c, (l, p) => `${isNorm ? 'activation size' : 'layer update size'}\nlayer ${l + (isNorm ? 0 : 1)}, token "${vis(d.tokens[p])}"\nvalue ${src[l][p]}`);
+}
+function panelLens() {
+  const d = S.d, c = $('#cLens'), T = d.tokens.length;
+  drawGrid(c, d.n_layers + 1, T, (l, p) => {
+    const [t, pr] = d.lens[l][p][0], v = Math.sqrt(pr);
+    return { color: cmap(v * 0.85), text: t, dark: v > 0.55 };
+  });
+  wireGrid(c, (l, p) => `layer ${l}, after "${vis(d.tokens[p])}"\n` + d.lens[l][p].map(([t, pr]) => `${(pr * 100).toFixed(1).padStart(5)}%  ${vis(t)}`).join('\n'));
+}
+function panelDecision() {
+  const d = S.d, c = $('#cDec'), W = width(c), H = 190, x = setup(c, W, H);
+  const L = d.n_layers, left = 38, right = 38, top = 12, bot = 26, pw = W - left - right, ph = H - top - bot;
+  const X = l => left + (l / L) * pw;
+  const maxLog = Math.log10(Math.max(10, ...d.decision.rank));
+  const Yr = rk => top + (Math.log10(rk) / maxLog) * ph;
+  const Yp = p => top + (1 - p) * ph;
+  x.strokeStyle = '#1b2431'; x.fillStyle = '#7a8aa0'; x.font = '10px ui-monospace,monospace';
+  for (let l = 0; l <= L; l++) { x.beginPath(); x.moveTo(X(l), top); x.lineTo(X(l), top + ph); x.stroke(); if (l % Math.ceil(L / 12) === 0) { x.textAlign = 'center'; x.fillText(l, X(l), H - 10); } }
+  x.textAlign = 'right'; x.fillStyle = '#5ee1c4'; x.fillText('rank 1', left - 4, top + 4); x.fillText('10^' + maxLog.toFixed(0), left - 4, top + ph);
+  x.textAlign = 'left'; x.fillStyle = '#f5a524'; x.fillText('100%', W - right + 4, top + 4); x.fillText('0%', W - right + 4, top + ph);
+  const line = (vals, col, Y) => { x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); vals.forEach((v, l) => l ? x.lineTo(X(l), Y(v)) : x.moveTo(X(l), Y(v))); x.stroke(); };
+  line(d.decision.rank, '#5ee1c4', Yr); line(d.decision.prob, '#f5a524', Yp);
+  x.strokeStyle = '#fff'; x.lineWidth = 1; x.beginPath(); x.moveTo(X(S.layer), top); x.lineTo(X(S.layer), top + ph); x.stroke();
+  $('#decLbl').textContent = `final prediction: "${vis(d.decision.token)}"  ·  rank ${d.decision.rank[S.layer]}  ·  ${(d.decision.prob[S.layer] * 100).toFixed(1)}% at layer ${S.layer}`;
+}
+function panelAttention() {
+  const d = S.d, c = $('#cAtt'), T = d.tokens.length, bl = Math.max(1, S.layer) - 1;
+  const W = Math.min(width(c), 560), left = 60, bottom = 64, top = 4, cell = (W - left - 4) / T, H = top + cell * T + bottom;
+  const x = setup(c, W, H);
+  const NH = d.n_heads, A = (q, k) => S.head < 0 ? d.attention_avg[bl][q][k] : d.attU8[(((bl * NH) + S.head) * T + q) * T + k] / 255;
+  for (let q = 0; q < T; q++) for (let k = 0; k < T; k++) {
+    x.fillStyle = k > q ? '#0a0e14' : cmap(Math.sqrt(A(q, k)));
+    x.fillRect(left + k * cell, top + q * cell, Math.ceil(cell), Math.ceil(cell));
+  }
+  x.font = '10px ui-monospace,monospace';
+  for (let q = 0; q < T; q++) { x.fillStyle = q === S.tok ? '#5ee1c4' : '#9fb0c6'; x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(trunc(d.tokens[q], 8), left - 5, top + q * cell + cell / 2); }
+  for (let k = 0; k < T; k++) { x.save(); x.translate(left + k * cell + cell / 2, top + T * cell + 6); x.rotate(Math.PI / 3); x.fillStyle = '#9fb0c6'; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(trunc(d.tokens[k], 9), 0, 0); x.restore(); }
+  x.strokeStyle = '#ffffff88'; x.strokeRect(left, top + S.tok * cell, cell * T, cell);
+  c._g = { left, top, cell, T, bl };
+  c.onmousemove = e => { const b = c.getBoundingClientRect(), k = Math.floor((e.clientX - b.left - left) / cell), q = Math.floor((e.clientY - b.top - top) / cell);
+    if (k < 0 || q < 0 || k >= T || q >= T || k > q) return hideTip(); showTip(e, `"${vis(d.tokens[q])}" attends to "${vis(d.tokens[k])}"\nweight ${(A(q, k) * 100).toFixed(1)}%`); };
+  c.onmouseleave = hideTip;
+  c.onclick = e => { const b = c.getBoundingClientRect(), q = Math.floor((e.clientY - b.top - top) / cell); if (q >= 0 && q < T) { S.tok = q; render(); } };
+  $('#attLbl').textContent = `block ${bl + 1} (${{ sliding: 'local, sees only the last ' + d.window + ' words', global: 'global, sees every earlier word', linear: 'LINEAR attention: this layer type keeps a running summary instead of an attention map, so there is nothing to draw; use a layer marked global' }[d.layer_types[bl]]}) · ${S.head < 0 ? 'average of all ' + NH + ' heads' : 'head ' + S.head}`;
+}
+function panelFlow() {
+  const d = S.d, c = $('#cFlow'), W = Math.min(width(c), 640), H = 420, x = setup(c, W, H), T = d.tokens.length, L = d.n_layers;
+  let xs = [], ys = []; d.flow.forEach(tr => tr.forEach(([a, b]) => { xs.push(a); ys.push(b); }));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], pad = 28;
+  const sc = Math.min((W - 2 * pad) / (x1 - x0 || 1), (H - 2 * pad) / (y1 - y0 || 1));
+  const P = ([a, b]) => [pad + (a - x0) * sc, H - pad - (b - y0) * sc];
+  for (let p = 0; p < T; p++) {
+    const hue = (p / Math.max(1, T - 1)) * 300, sel = p === S.tok;
+    x.strokeStyle = `hsla(${hue},80%,62%,${sel ? 1 : 0.35})`; x.lineWidth = sel ? 2.5 : 1; x.beginPath();
+    d.flow[p].forEach((pt, l) => { const [px, py] = P(pt); l ? x.lineTo(px, py) : x.moveTo(px, py); }); x.stroke();
+    d.flow[p].forEach((pt, l) => { const [px, py] = P(pt); x.fillStyle = `hsla(${hue},80%,62%,${sel ? 1 : 0.5})`; x.beginPath(); x.arc(px, py, 1.5 + 2.5 * l / L, 0, 7); x.fill(); });
+    const [cx, cy] = P(d.flow[p][Math.min(S.layer, L)]);
+    x.strokeStyle = '#fff'; x.lineWidth = 1.5; x.beginPath(); x.arc(cx, cy, 6, 0, 7); x.stroke();
+    x.fillStyle = sel ? '#fff' : '#cfd9e6'; x.font = '11px ui-monospace,monospace'; x.textAlign = 'left'; x.fillText(trunc(d.tokens[p], 10), cx + 9, cy + 4);
+  }
+  c.onclick = e => { const b = c.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top; let best = 0, bd = 1e9;
+    d.flow.forEach((tr, p) => { const [px, py] = P(tr[S.layer]); const dd = (px - mx) ** 2 + (py - my) ** 2; if (dd < bd) { bd = dd; best = p; } }); S.tok = best; render(); };
+  c.onmousemove = null; c.onmouseleave = null;
+}
+function panelReadout() {
+  const d = S.d, cell = d.lens[S.layer][S.tok];
+  $('#readLbl').textContent = `layer ${S.layer} · after "${vis(d.tokens[S.tok])}"`;
+  $('#readout').innerHTML = cell.map(([t, p]) => `<div class="tk">${vis(t).replace(/</g, '&lt;')}</div><div><div class="bar" style="width:${Math.max(1, p * 100)}%"></div></div><div>${(p * 100).toFixed(1)}%</div>`).join('');
+}
+
+// ---------- layout / orchestration ----------
+function buildPanels() {
+  $('#main').innerHTML = `
+  <section class="panel wide"><h2>Activation scan <select id="mode"><option value="norm">activation magnitude</option><option value="delta">layer update size</option></select></h2>
+    <p>Each row is a layer (bottom = embeddings), each column a token. Brightness = how large the residual stream is there (or how much that block changed it), scaled per layer. Click a cell to select a token and jump to that layer.</p><canvas id="cAct"></canvas></section>
+  <section class="panel wide"><h2>Logit lens</h2>
+    <p>What the model would predict next if it stopped at each layer. Text is the top guess, brightness its confidence. Watch the answer sharpen from noise at the bottom to a confident prediction at the top.</p><canvas id="cLens"></canvas></section>
+  <section class="panel"><h2>When does it decide?</h2>
+    <p>For the last token: rank (green, 1 = top) and probability (orange) of the model's final answer at each layer.</p><canvas id="cDec"></canvas><p id="decLbl" style="margin-top:6px"></p></section>
+  <section class="panel"><h2>Lens readout</h2>
+    <p id="readLbl"></p><div class="bars" id="readout"></div></section>
+  <section class="panel"><h2>Attention <select id="head"></select></h2>
+    <p id="attLbl"></p><canvas id="cAtt"></canvas></section>
+  <section class="panel"><h2>Token flow</h2>
+    <p>Each token's representation projected to 2D (PCA), tracing its path through the layers. Rings mark the current layer. Click a token to select it.</p><canvas id="cFlow"></canvas></section>`;
+  const hs = $('#head'); hs.innerHTML = '<option value="-1">all heads (avg)</option>' + Array.from({ length: S.d.n_heads }, (_, i) => `<option value="${i}">head ${i}</option>`).join('');
+  hs.onchange = () => { S.head = +hs.value; render(); };
+  $('#mode').onchange = e => { S.mode = e.target.value; render(); };
+}
+function render() {
+  if (!S.d) return;
+  $('#layerLbl').textContent = `layer ${S.layer} / ${S.d.n_layers}`;
+  panelActivations(); panelLens(); panelDecision(); panelAttention(); panelFlow(); panelReadout();
+}
+function syncSlider() { $('#layer').value = S.layer; }
+
+async function scan() {
+  const prompt = $('#prompt').value.trim(); if (!prompt) return;
+  const btn = $('#go'), st = $('#status'); btn.disabled = true; st.className = ''; st.textContent = 'Scanning…'; stop();
+  try {
+    const r = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    S.d = await r.json(); S.layer = 0; S.tok = S.d.tokens.length - 1; S.head = -1;
+    const bin = atob(S.d.attention_b64); S.d.attU8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) S.d.attU8[i] = bin.charCodeAt(i); S.d.attention_b64 = null;
+    $('#layer').max = S.d.n_layers; syncSlider(); buildPanels(); render();
+    st.textContent = `${S.d.tokens.length} tokens (the first token acts as an attention sink and is left out of statistics) · ${S.d.n_layers} layers × ${S.d.n_heads} heads · scanned in ${S.d.seconds}s`;
+  } catch (e) { st.className = 'err'; st.textContent = 'Scan failed: ' + e.message; }
+  btn.disabled = false;
+}
+function stop() { if (S.timer) { clearInterval(S.timer); S.timer = null; $('#play').textContent = '▶ Sweep'; } }
+function play() {
+  if (S.timer) return stop(); if (!S.d) return;
+  if (S.layer >= S.d.n_layers) S.layer = 0;
+  $('#play').textContent = '❚❚ Pause';
+  S.timer = setInterval(() => { if (S.layer >= S.d.n_layers) return stop(); S.layer++; syncSlider(); render(); }, 450);
+}
+
+const EXAMPLES_PAIR = [
+  { l: 'France → Italy', a: 'The capital of France is', b: 'The capital of Italy is' },
+  { l: 'Japan → Egypt', a: 'The capital of Japan is', b: 'The capital of Egypt is' },
+  { l: 'who gets the drink', a: 'When Mary and John went to the store, John gave a drink to', b: 'When Mary and John went to the store, Mary gave a drink to' },
+];
+const EXAMPLES_CMP_ONLY = [
+  { l: 'good → bad (compare)', a: 'The movie was wonderful', b: 'The movie was terrible' },
+  { l: 'different lengths (compare)', a: 'The cat sat on the mat', b: 'Yesterday afternoon my neighbour finally returned the ladder' },
+];
+const attr = t => String(t).replace(/"/g, '&quot;');
+function renderExamples() {
+  const pair = S.tab === 'compare' || S.tab === 'patch';
+  const list = EXAMPLES;
+  $('#examples').innerHTML = pair
+    ? EXAMPLES_PAIR.concat(S.tab === 'compare' ? EXAMPLES_CMP_ONLY : []).map(p => `<button data-a="${attr(p.a)}" data-b="${attr(p.b)}">${p.l}</button>`).join('')
+    : list.map(t => `<button data-t="${attr(t)}">${t}</button>`).join('');
+}
+function go() {
+  ({ brain: () => BR.run(), features: () => FX.runFeatures(), steer: () => FX.runSteer(), compare: () => CMPX.runCompare(), patch: () => CMPX.runPatch(), bench: () => {} }[S.tab] || scan)();
+}
+function setTab(t) {
+  S.tab = t; stop();
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  ['scan', 'features', 'steer', 'brain', 'compare', 'patch', 'bench'].forEach(n => { $('#tab-' + n).hidden = t !== n; });
+  $('#go').textContent = { scan: 'Scan', features: 'Features', steer: 'Generate', brain: 'Think', compare: 'Compare', patch: 'Patch', bench: 'Run' }[t];
+  document.querySelector('.prompt').style.display = t === 'bench' ? 'none' : ''; $('#examples').style.display = t === 'bench' ? 'none' : '';
+  renderExamples();
+  if (t === 'brain') BR.show(); else BR.hide();
+  if (t === 'bench') BN.show(); else if (t === 'scan') render(); else if (t === 'compare' || t === 'patch') CMPX.show(t); else FX.show(t);
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+$('#go').onclick = go;
+$('#prompt').onkeydown = e => { if (e.key === 'Enter') go(); };
+$('#play').onclick = play;
+$('#layer').oninput = e => { S.layer = +e.target.value; render(); };
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(render, 120); });
+renderExamples();
+$('#examples').onclick = e => {
+  const d = e.target.dataset;
+  if (d.t) { $('#prompt').value = d.t; go(); }
+  else if (d.a) { $('#prompt').value = d.a; CMPX.setPair(S.tab, d.b); go(); }
+};
+</script>
+<script src="/static/brain.js"></script>
+<script src="/static/features.js"></script>
+<script src="/static/compare.js"></script>
+<script src="/static/bench.js"></script>
+<script>
+fetch('/api/info').then(r => r.json()).then(i => { $('#model').textContent = `model: ${i.model} · ${i.layers} layers · ${i.heads} heads · ${i.device}`; FX.init(i); BN.init(i); if (!i.chat) $('#chatBox').hidden = true; window.INFO = i; });
+</script>
+</body>
+</html>
