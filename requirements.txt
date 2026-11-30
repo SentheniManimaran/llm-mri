@@ -1,0 +1,15 @@
+# No NVIDIA GPU? Install the small CPU builds FIRST, then the rest:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements.txt
+torch
+torchvision   # needed because TransformerLens loads the full (multimodal) Qwen3.5 checkpoint
+pillow
+transformer-lens>=4.0
+sae-lens>=6.0
+transformers
+accelerate
+huggingface_hub
+datasets  # the benchmark datasets (Benchmarking tab)
+numpy
+# optional, only for MRI_QUANT=4bit/8bit on an NVIDIA GPU:
+# bitsandbytes
